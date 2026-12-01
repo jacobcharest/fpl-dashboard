@@ -186,40 +186,39 @@ before your first import stay blank. Importing a new file only replaces the game
 
 ## Transfer plan
 
-`scripts/transfer_plan.py` builds a multi-week plan: per-gameweek projections, then a greedy
-week-by-week search over 0/1/2-transfer moves (bank, selling prices, 3-per-club, hits and free
-transfers all respected), scored over the horizon plus a couple of lookahead weeks so the last
-planned week doesn't churn for a one-week bump.
+The optimiser keeps a current plan for the synced team in `data/plans/latest.md` (dated copies
+under `data/plans/gwNN/`): the next six gameweeks of transfers, lineup and captain solved
+together as one mixed-integer programme (`backend/scripts/transfer_solver.py`, PuLP + CBC, a
+few seconds), against a no-transfers baseline. It respects selling prices, the bank, three per
+club, free transfers rolling up to five (a wildcard or free-hit week neither spends nor earns
+one) and four-point hits; chips themselves aren't modelled.
+
+The squad it plans from is your most recent public picks **plus any transfers already confirmed
+for the coming deadline** (transfers are public the moment they're made), so running it after
+you've moved shows what's left to do and how many free transfers remain. The plan's first line
+says when it was generated and which projections, prices and deadline it used.
 
 ```bash
-# Pull FPL Review's free-tier projections headlessly (any valid team id works):
-node backend/scripts/fplreview_fetch.js 1234567 fplreview.csv
-
-# Plan with them:
-backend/.venv/bin/python backend/scripts/transfer_plan.py --entry 1234567 \
-    --projections fplreview.csv --weeks 4 --out plan.md
+backend/.venv/bin/python backend/scripts/plan_gameweek.py                       # solve now
+backend/.venv/bin/python backend/scripts/plan_gameweek.py --ban Tzolis --keep Haaland
+backend/.venv/bin/python backend/scripts/plan_gameweek.py --free-transfers 2   # if the estimate is off
 ```
 
-Without `--projections` it falls back to FPL's own `ep_next`/form projection blended with a
-fixture-adjusted xG/xA/DC model built from the API. Without `--entry` it prints the top
-projected players per position over the horizon. Picks come from the public API, so the squad
-it plans from is the one that played the most recent started gameweek - run it before making
-transfers, not after.
-
-### Joint optimisation
-
-`scripts/transfer_solver.py` goes further than the greedy planner: it solves every week's
-transfers, lineup and captain together over the whole projection horizon as a mixed-integer
-programme (PuLP + CBC, a few seconds for six gameweeks). It will bank transfers for a later
-swing or take a hit that pays back, and reports the plan against a no-transfers baseline:
+To have it re-solved automatically whenever the projections, prices or your squad change,
+install the timer (it ticks every half hour, offset from the projections timer, and only
+solves when an input moved):
 
 ```bash
-backend/.venv/bin/python backend/scripts/transfer_solver.py --entry 1234567 \
-    --projections fplreview.csv --out plan.md
+ln -s "$PWD"/systemd/fpl-plan.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now fpl-plan.timer
 ```
 
-`--decay`, `--ft-value`, `--bench-weight` and `--max-hits` tune how much it trusts later
-weeks, values a banked transfer, weights the bench and tolerates hits. Chips aren't modelled.
+Projections come from `data/fplreview-latest.csv`, which `fpl-projections.timer` captures 24h
+and 2h before each deadline (and the price snapshot refreshes twice daily); force one with
+`backend/scripts/fetch_fplreview.py`. `transfer_solver.py` can also be run directly with
+`--entry` and `--projections` for any team, and `transfer_plan.py` is an older greedy
+week-by-week planner with a built-in fallback model for when no projections file exists.
 
 ## Run
 

@@ -1,0 +1,14 @@
+[Unit]
+Description=FPL dashboard: re-run the transfer optimiser when its inputs have changed
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/fpl-dashboard
+# Exits at once unless something the plan depends on has changed since the last plan:
+# the FPL Review projections file, the day's prices, or a transfer made on the team
+# (all read from data/ and FPL's public API). When one has, it solves the next six
+# gameweeks and writes data/plans/latest.md (plus a dated copy under data/plans/gwNN/).
+ExecStart=%h/fpl-dashboard/backend/.venv/bin/python backend/scripts/plan_gameweek.py --if-fresh
+TimeoutStartSec=600

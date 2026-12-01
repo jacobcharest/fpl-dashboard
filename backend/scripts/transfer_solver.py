@@ -257,9 +257,16 @@ def render(result, squad, bootstrap, fixtures, proj, gws, opts):
     teams = {t["id"]: t["short_name"] for t in bootstrap["teams"]}
     opp = opponentsByTeam(fixtures, gws)
     lines = [f"# Optimised transfer plan, GW{gws[0]}-GW{gws[-1]}\n"]
+    applied = squad.get("applied") or []
+    basis = f"GW{squad['gw']} picks"
+    if applied:
+        moves = ", ".join(
+            f"{players[o]['web_name']} -> {players[i]['web_name']} (GW{g})" for g, o, i in applied
+        )
+        basis += f" plus transfers already made: {moves}"
     lines.append(
-        f"{squad['name']} (squad as of GW{squad['gw']}), bank "
-        f"{squad['bank'] / 10:.1f}m, {squad['free_transfers']} free transfers. "
+        f"{squad['name']} ({basis}), bank "
+        f"{squad['bank'] / 10:.1f}m, {squad['free_transfers']} free transfer(s) left for GW{gws[0]}. "
         f"Solver: {result['status']} in "
         f"{result['seconds']:.0f}s over {result['pool']} candidates; decay "
         f"{opts.decay}, bench weight {opts.bench_weight}, FT value {opts.ft_value}.\n"
@@ -317,7 +324,8 @@ def render(result, squad, bootstrap, fixtures, proj, gws, opts):
     return "\n".join(lines)
 
 
-def main():
+def buildParser():
+    """The command line; also what ``plan_gameweek.py`` fills in programmatically."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--entry", type=int, required=True, help="FPL team id")
     parser.add_argument("--projections", help="wide projections CSV (FPL Review)")
@@ -337,8 +345,18 @@ def main():
     parser.add_argument("--ban", nargs="*", help="web names never to buy")
     parser.add_argument("--sell", nargs="*", help="web names out from GW1 of horizon")
     parser.add_argument("--out", help="write the markdown report here as well")
-    opts = parser.parse_args()
+    return parser
 
+
+def run(opts):
+    """Fetch inputs, solve, render.
+
+    Returns
+    -------
+    dict
+        {"report": str, "result": dict, "squad": dict, "gws": list, "proj": dict,
+         "bootstrap": dict}
+    """
     bootstrap = fetchJson(f"{API_BASE}/bootstrap-static/")
     fixtures = fetchJson(f"{API_BASE}/fixtures/")
     if opts.projections:
@@ -347,6 +365,8 @@ def main():
             for g in gameweekWindow(bootstrap, opts.weeks or 38)
             if csvHasGameweek(opts.projections, g)
         ]
+        if not gws:
+            sys.exit(f"{opts.projections} has no gameweek that is still open.")
         proj = loadProjectionsCsv(opts.projections, bootstrap, gws)
     else:
         gws = gameweekWindow(bootstrap, opts.weeks or 6)
@@ -356,10 +376,23 @@ def main():
 
     result = solve(squad, players, proj, gws, opts)
     report = render(result, squad, bootstrap, fixtures, proj, gws, opts)
-    print(report)
+    return {
+        "report": report,
+        "result": result,
+        "squad": squad,
+        "gws": gws,
+        "proj": proj,
+        "bootstrap": bootstrap,
+    }
+
+
+def main():
+    opts = buildParser().parse_args()
+    out = run(opts)
+    print(out["report"])
     if opts.out:
         with open(opts.out, "w") as fh:
-            fh.write(report + "\n")
+            fh.write(out["report"] + "\n")
 
 
 if __name__ == "__main__":

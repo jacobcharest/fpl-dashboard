@@ -42,6 +42,7 @@ import argparse
 import csv
 import itertools
 import json
+from datetime import datetime, timezone
 import re
 import sys
 import urllib.request
@@ -96,7 +97,10 @@ def fetchJson(url):
 
 
 def gameweekWindow(bootstrap, weeks):
-    """The next `weeks` gameweek ids starting from the first unfinished one.
+    """The next `weeks` gameweek ids whose deadline hasn't passed yet.
+
+    A gameweek between its deadline and its last kickoff is locked: nothing can be
+    changed for it, so a plan made now starts at the one after.
 
     Parameters
     ----------
@@ -109,7 +113,12 @@ def gameweekWindow(bootstrap, weeks):
     -------
     list of int
     """
-    upcoming = [e["id"] for e in bootstrap["events"] if not e["finished"]]
+    now = datetime.now(timezone.utc)
+    upcoming = [
+        e["id"]
+        for e in bootstrap["events"]
+        if datetime.fromisoformat(e["deadline_time"].replace("Z", "+00:00")) > now
+    ]
     return upcoming[:weeks]
 
 
@@ -443,6 +452,11 @@ def sellPrice(now_cost, purchase_cost):
 def loadSquad(entry_id, bootstrap, free_transfers_override=None):
     """Current squad, bank, selling prices and an estimate of free transfers.
 
+    Picks are public only once a gameweek has kicked off, so the squad starts from
+    the most recent started gameweek. Transfers are public the moment they're made,
+    so any confirmed for gameweeks after that are applied on top: the squad, bank
+    and selling prices here are the ones the next deadline will see.
+
     Parameters
     ----------
     entry_id : int
@@ -453,7 +467,9 @@ def loadSquad(entry_id, bootstrap, free_transfers_override=None):
     -------
     dict
         {"ids": [...], "bank": int, "sell": {id: int}, "free_transfers": int,
-         "gw": int, "name": str}
+         "gw": int, "name": str, "captain": int, "applied": [(gw, out_id, in_id)]}
+        ``free_transfers`` is what's left for the next deadline, after any
+        transfers already made for it.
     """
     started = [e["id"] for e in bootstrap["events"] if e["is_current"] or e["finished"]]
     if not started:
@@ -470,23 +486,43 @@ def loadSquad(entry_id, bootstrap, free_transfers_override=None):
     players = {p["id"]: p for p in bootstrap["elements"]}
     ids = [p["element"] for p in picks["picks"]]
     bank = picks["entry_history"]["bank"]
+    transfers = sorted(transfers, key=lambda t: (t["event"], t["time"]))
 
-    purchase = {}
-    for t in sorted(transfers, key=lambda t: t["time"]):
-        purchase[t["element_in"]] = t["element_in_cost"]
+    # Transfers confirmed for gameweeks after the one the picks come from.
+    applied = []
+    for t in transfers:
+        if t["event"] <= gw:
+            continue
+        if t["element_out"] in ids:
+            ids[ids.index(t["element_out"])] = t["element_in"]
+            bank += t["element_out_cost"] - t["element_in_cost"]
+            applied.append((t["event"], t["element_out"], t["element_in"]))
+
+    purchase = {t["element_in"]: t["element_in_cost"] for t in transfers}
     sell = {}
     for pid in ids:
         p = players[pid]
         paid = purchase.get(pid, p["now_cost"] - p["cost_change_start"])
         sell[pid] = sellPrice(p["now_cost"], paid)
 
-    # Free transfers aren't public; replay the rules over the season's history.
+    # Free transfers aren't public; replay the rules over the season's history. A
+    # gameweek on a wildcard or free hit neither spends nor earns one: the count
+    # carries over unchanged (FPL's rule since the five-transfer bank arrived).
+    chip_weeks = {c["event"] for c in history.get("chips", []) if c["name"] in ("wildcard", "freehit")}
     ft = 1
     for row in history["current"]:
-        if row["event"] == 1:
+        if row["event"] == 1 or row["event"] in chip_weeks:
             continue
-        made = row["event_transfers"]
-        ft = min(max(ft - made, 0) + 1, MAX_FREE_TRANSFERS)
+        ft = min(max(ft - row["event_transfers"], 0) + 1, MAX_FREE_TRANSFERS)
+    # Gameweeks locked but not yet in the history, then the upcoming one.
+    made = defaultdict(int)
+    for e, _, _ in applied:
+        made[e] += 1
+    for e in sorted(made):
+        if e == max(made):
+            ft = max(ft - made[e], 0)
+        elif e not in chip_weeks:
+            ft = min(max(ft - made[e], 0) + 1, MAX_FREE_TRANSFERS)
     if free_transfers_override is not None:
         ft = free_transfers_override
 
@@ -498,6 +534,7 @@ def loadSquad(entry_id, bootstrap, free_transfers_override=None):
         "gw": gw,
         "name": entry.get("name", str(entry_id)),
         "captain": next(p["element"] for p in picks["picks"] if p["is_captain"]),
+        "applied": applied,
     }
 
 

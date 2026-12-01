@@ -1,0 +1,14 @@
+[Unit]
+Description=FPL dashboard: check whether the transfer plan needs re-solving
+
+[Timer]
+# Ticks a quarter-hour after fpl-projections.timer (*:00/30), so a projections capture
+# or the nightly price snapshot is followed by a fresh plan within fifteen minutes. The
+# script itself decides whether anything changed, so most ticks cost one API request.
+OnCalendar=*:15/30
+# Asleep? Run on wake; a stale plan is exactly what this exists to prevent.
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
