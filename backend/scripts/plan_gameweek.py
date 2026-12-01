@@ -134,27 +134,39 @@ def priceWatch(out, snapshot):
             f"{net:+,}): {', '.join(role)}"
         )
 
-    # Does the first week's plan survive the night? Rises on incoming players cost 0.1 each;
-    # falls on outgoing players cut the sale by 0.1 each (you wear the whole fall).
-    first = weeks[0] if weeks else None
-    if first and first["in"]:
-        bank = squad["bank"]
-        for pid in first["out"]:
-            prog = snap.get(players[pid]["code"], (None, 0))[0] or 0
-            bank += squad["sell"][pid] - (1 if prog <= FALL else 0)
-        for pid in first["in"]:
-            prog = snap.get(players[pid]["code"], (None, 0))[0] or 0
-            bank -= players[pid]["now_cost"] + (1 if prog >= RISE else 0)
-        lines.append("")
+    # Does the plan survive the night? Walk the planned weeks with tonight's likely changes
+    # applied: rises on incoming players cost 0.1 each, falls on outgoing players cut the sale
+    # by 0.1 each (you wear the whole fall; a held player's rise is only half-banked on sale,
+    # so it doesn't help a purchase). The bank carries from week to week like the solver's.
+    def prog(pid):
+        return snap.get(players[pid]["code"], (None, 0))[0] or 0
+
+    bank = squad["bank"]
+    short = []
+    for w in weeks:
+        if not w["in"]:
+            continue
+        for pid in w["out"]:
+            bank += squad["sell"].get(pid, players[pid]["now_cost"]) - (1 if prog(pid) <= FALL else 0)
+        for pid in w["in"]:
+            bank -= players[pid]["now_cost"] + (1 if prog(pid) >= RISE else 0)
         if bank < 0:
+            short.append((w["gw"], bank))
+            bank = 0  # later weeks assumed this move happened; carry on from a clean slate
+    planned = [w for w in weeks if w["in"]]
+    if planned:
+        lines.append("")
+        if short:
+            gw, b = short[0]
             lines.append(
-                f"**Make the GW{first['gw']} move(s) before tonight's change:** if the likely rises and "
-                f"falls land first they leave the bank at {bank / 10:+.1f}m, so the plan stops being affordable."
+                f"**Tonight's likely changes break the plan at GW{gw}** (bank would be {b / 10:+.1f}m). "
+                "Either make that move before ~01:30 UK, or expect the next re-solve to pick a cheaper target."
             )
         else:
+            span = f"GW{planned[0]['gw']}" + (f"-GW{planned[-1]['gw']}" if len(planned) > 1 else "")
             lines.append(
-                f"The GW{first['gw']} move(s) stay affordable after tonight's likely changes "
-                f"(bank {bank / 10:+.1f}m), so there's no need to move before the deadline's team news."
+                f"Every planned move ({span}) stays affordable after tonight's likely changes "
+                f"(bank {bank / 10:+.1f}m at the end), so there's no need to move before the deadline's team news."
             )
     lines.append("")
     return "\n".join(lines)
