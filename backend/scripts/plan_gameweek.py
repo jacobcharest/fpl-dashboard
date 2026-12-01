@@ -39,9 +39,28 @@ def utcnow():
     return datetime.now(timezone.utc)
 
 
-def fingerprint(bootstrap, entry_id, csv_path):
-    """What the plan depends on, hashed: projections file, prices/flags, the team's transfers,
-    and which gameweek is next. Any change means the last plan may be stale."""
+def latest_snapshot(conn, season_id):
+    """player_code -> (fplreview_progress, net transfers this gameweek) from the newest price
+    day, plus that day. The 23:30 UK reading is the one tonight's change is decided on."""
+    day = conn.execute(
+        "SELECT MAX(price_day) FROM player_price_snapshots WHERE season_id = ?", (season_id,)
+    ).fetchone()[0]
+    rows = conn.execute(
+        "SELECT player_code, fplreview_progress, transfers_in_event, transfers_out_event "
+        "FROM player_price_snapshots WHERE season_id = ? AND price_day = ?",
+        (season_id, day),
+    ).fetchall()
+    return day, {r[0]: (r[1], (r[2] or 0) - (r[3] or 0)) for r in rows}
+
+
+def fingerprint(bootstrap, entry_id, csv_path, snapshot):
+    """What the plan depends on, hashed: projections file, prices/flags, the latest price
+    snapshot, the team's transfers, and which gameweek is next. Any change means the last plan
+    may be stale."""
+    day, snap = snapshot
+    snap_hash = hashlib.sha1(
+        "".join(f"{c}:{v[0]}:{v[1]};" for c, v in sorted(snap.items())).encode()
+    ).hexdigest()
     prices = hashlib.sha1()
     for e in sorted(bootstrap["elements"], key=lambda e: e["id"]):
         prices.update(f"{e['id']}:{e['now_cost']}:{e['status']}:{e['chance_of_playing_next_round']};".encode())
@@ -51,6 +70,7 @@ def fingerprint(bootstrap, entry_id, csv_path):
     return {
         "projections_mtime": datetime.fromtimestamp(csv_path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds"),
         "prices_sha1": prices.hexdigest(),
+        "snapshot": f"{day}:{snap_hash}",
         "transfers": f"{len(transfers)}@{last_transfer}",
         "next_gw": nxt,
     }
@@ -70,6 +90,73 @@ def header(meta, out):
     if squad.get("applied"):
         lines.append("_Transfers already made for the coming deadline are applied below; the free-transfer count is what remains._")
         lines.append("")
+    return "\n".join(lines)
+
+
+RISE, FALL = 60.0, -60.0  # FPL Review progress (percent) worth acting on
+
+
+def priceWatch(out, snapshot):
+    """Who in the squad or the plan is close to tonight's price change, and whether any planned
+    move stops being affordable if the rises and falls land before it's made."""
+    players = {p["id"]: p for p in out["bootstrap"]["elements"]}
+    day, snap = snapshot
+    squad, weeks = out["squad"], out["result"]["weeks"]
+    roles = {}
+    for pid in squad["ids"]:
+        roles.setdefault(pid, []).append("in squad")
+    for w in weeks:
+        for pid in w["in"]:
+            roles.setdefault(pid, []).append(f"planned IN GW{w['gw']}")
+        for pid in w["out"]:
+            roles.setdefault(pid, []).append(f"planned OUT GW{w['gw']}")
+
+    rows = []
+    for pid, role in roles.items():
+        prog, net = snap.get(players[pid]["code"], (None, 0))
+        if prog is None or FALL < prog < RISE:
+            continue
+        rows.append((prog, pid, role, net))
+    lines = [
+        "## Tonight's price watch",
+        "",
+        f"_FPL reprices at about 01:30 UK (17:30 PST / 20:30 ET). FPL Review progress from the "
+        f"{day} snapshot: +100 about to rise, -100 about to fall; shown when beyond ±{RISE:.0f}._",
+        "",
+    ]
+    if not rows:
+        lines.append("- Nobody in the squad or the plan is close to a change.")
+    for prog, pid, role, net in sorted(rows, key=lambda r: -abs(r[0])):
+        p = players[pid]
+        arrow = "rise" if prog > 0 else "fall"
+        lines.append(
+            f"- {p['web_name']} £{p['now_cost'] / 10:.1f} likely to {arrow} ({prog:+.0f}%, net transfers "
+            f"{net:+,}): {', '.join(role)}"
+        )
+
+    # Does the first week's plan survive the night? Rises on incoming players cost 0.1 each;
+    # falls on outgoing players cut the sale by 0.1 each (you wear the whole fall).
+    first = weeks[0] if weeks else None
+    if first and first["in"]:
+        bank = squad["bank"]
+        for pid in first["out"]:
+            prog = snap.get(players[pid]["code"], (None, 0))[0] or 0
+            bank += squad["sell"][pid] - (1 if prog <= FALL else 0)
+        for pid in first["in"]:
+            prog = snap.get(players[pid]["code"], (None, 0))[0] or 0
+            bank -= players[pid]["now_cost"] + (1 if prog >= RISE else 0)
+        lines.append("")
+        if bank < 0:
+            lines.append(
+                f"**Make the GW{first['gw']} move(s) before tonight's change:** if the likely rises and "
+                f"falls land first they leave the bank at {bank / 10:+.1f}m, so the plan stops being affordable."
+            )
+        else:
+            lines.append(
+                f"The GW{first['gw']} move(s) stay affordable after tonight's likely changes "
+                f"(bank {bank / 10:+.1f}m), so there's no need to move before the deadline's team news."
+            )
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -101,7 +188,8 @@ def main():
 
     PLANS_DIR.mkdir(parents=True, exist_ok=True)
     latest_json = PLANS_DIR / "latest.json"
-    fp = fingerprint(bootstrap, entry_id, CSV_PATH)
+    snapshot = latest_snapshot(conn, season_id)
+    fp = fingerprint(bootstrap, entry_id, CSV_PATH, snapshot)
     if args.if_fresh and latest_json.exists():
         prev = json.loads(latest_json.read_text())
         if prev.get("fingerprint") == fp and prev.get("entry") == entry_id:
@@ -129,7 +217,7 @@ def main():
         "projections_mtime": fp["projections_mtime"],
         "price_day": price_day or "n/a",
     }
-    report = header(meta, out) + "\n" + out["report"] + "\n"
+    report = header(meta, out) + "\n" + priceWatch(out, snapshot) + "\n" + out["report"] + "\n"
     gw_dir = PLANS_DIR / f"gw{out['gws'][0]:02d}"
     gw_dir.mkdir(exist_ok=True)
     dated = gw_dir / f"{now.strftime('%Y%m%dT%H%MZ')}.md"

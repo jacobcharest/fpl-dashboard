@@ -45,6 +45,8 @@ import json
 from datetime import datetime, timezone
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
 from urllib.error import HTTPError
@@ -78,22 +80,25 @@ HOME_CLEAN_SHEET_BONUS = 0.03
 DC_THRESHOLD = {2: 10, 3: 12, 4: 12}
 
 
-def fetchJson(url):
-    """GET a JSON document from the FPL API.
+def fetchJson(url, tries=4):
+    """GET a JSON document from FPL's API.
 
-    Parameters
-    ----------
-    url : str
-        Absolute URL.
-
-    Returns
-    -------
-    object
-        Decoded JSON.
+    FPL answers 503 for a while around each deadline while the game updates, and the
+    occasional request simply stalls; a few retries with backoff (2s, 4s, 8s) ride that
+    out so a scheduled run at a bad moment recovers instead of failing.
     """
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.load(resp)
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.load(resp)
+        except HTTPError as e:
+            if e.code < 500 or attempt == tries - 1:
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == tries - 1:
+                raise
+        time.sleep(2 ** (attempt + 1))
 
 
 def gameweekWindow(bootstrap, weeks):
