@@ -184,6 +184,43 @@ from whichever projections file was loaded when that gameweek's lineups were fir
 are kept from then on - so import your projections **before** the deadline, and gameweeks from
 before your first import stay blank. Importing a new file only replaces the gameweeks it covers.
 
+## Transfer plan
+
+`scripts/transfer_plan.py` builds a multi-week plan: per-gameweek projections, then a greedy
+week-by-week search over 0/1/2-transfer moves (bank, selling prices, 3-per-club, hits and free
+transfers all respected), scored over the horizon plus a couple of lookahead weeks so the last
+planned week doesn't churn for a one-week bump.
+
+```bash
+# Pull FPL Review's free-tier projections headlessly (any valid team id works):
+node backend/scripts/fplreview_fetch.js 1234567 fplreview.csv
+
+# Plan with them:
+backend/.venv/bin/python backend/scripts/transfer_plan.py --entry 1234567 \
+    --projections fplreview.csv --weeks 4 --out plan.md
+```
+
+Without `--projections` it falls back to FPL's own `ep_next`/form projection blended with a
+fixture-adjusted xG/xA/DC model built from the API. Without `--entry` it prints the top
+projected players per position over the horizon. Picks come from the public API, so the squad
+it plans from is the one that played the most recent started gameweek - run it before making
+transfers, not after.
+
+### Joint optimisation
+
+`scripts/transfer_solver.py` goes further than the greedy planner: it solves every week's
+transfers, lineup and captain together over the whole projection horizon as a mixed-integer
+programme (PuLP + CBC, a few seconds for six gameweeks). It will bank transfers for a later
+swing or take a hit that pays back, and reports the plan against a no-transfers baseline:
+
+```bash
+backend/.venv/bin/python backend/scripts/transfer_solver.py --entry 1234567 \
+    --projections fplreview.csv --out plan.md
+```
+
+`--decay`, `--ft-value`, `--bench-weight` and `--max-hits` tune how much it trusts later
+weeks, values a banked transfer, weights the bench and tolerates hits. Chips aren't modelled.
+
 ## Run
 
 ```bash
