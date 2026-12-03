@@ -72,6 +72,48 @@ to 5th; `0` to plainly maximise projections), `--max-transfers 9=0` tests rollin
 points (default 1.5, with FPL Review's expected price moves applied; `--no-price-moves` to
 ignore them). `--help` lists the rest.
 
+### Edges beyond the projections
+
+Three more inputs sit on top of the planner (DESIGN.md, "Round 17"): the mini-league, the
+market and the calendar. `weekly_edges.py` writes them up as one Markdown report for the weekly
+plan, with a JSON twin:
+
+```bash
+# Plans to compare: the planner's own answer, plus any moves you want weighed against it
+backend/.venv/bin/python backend/scripts/plan_transfers.py --entry 1234567 --free-transfers 1 \
+    --json plan_roll.json
+backend/.venv/bin/python backend/scripts/plan_transfers.py --entry 1234567 --free-transfers 1 \
+    --force-in 14=201666 --force-out 14=112520 --json plan_barnes.json
+
+backend/.venv/bin/python backend/scripts/weekly_edges.py --entry 1234567 --league 830675 \
+    --csv data/fplreview-latest.csv --out fpl/edges-gw14 \
+    --plan roll=plan_roll.json --plan "Palmer→Barnes=plan_barnes.json"
+```
+
+- **League (game theory).** Every rival's gap, free transfers (reconstructed from their
+  transfer history), chips left, captain and week-to-week volatility against you. Each plan,
+  and the baseline XI with each of its top four captains, is simulated to the end of the
+  season for expected finishing position and chance of first. A table of differentials and
+  cover gives, per player, the points-equivalent of the variance he adds against the rivals who
+  matter: positive when chasing a rival who doesn't own him, or leading one who does.
+  `plan_transfers.py --league-id 830675` adds those numbers to the optimiser's objective
+  (`--league-objective win` aims at first place rather than expected rank, `--league-weight`
+  scales them).
+- **Market (player takes).** Where FPL Review's projections disagree with the crowd (ownership
+  and FPL's own `ep_next` at the same price) and, with odds, with the bookmakers: anytime
+  goalscorer per player and clean sheet per team, de-vigged, next to the model's
+  `1 - exp(-xG)` and `xCS`. Each disagreement lists the leads to check: minutes, fitness
+  news, penalties and set pieces, transfer traffic. `--odds api` reads The Odds API
+  (`ODDS_API_KEY` in the environment; about 12 credits a week from the free 500); `--odds csv
+  --odds-csv odds.csv` takes prices typed in from any odds site (`market,name,price[,price_no]`
+  with `anytime` or `clean_sheet`).
+- **Strategy.** Blanks and doubles from the fixture list, with hold/play advice for each chip
+  still in hand (and which chips the rivals must burn before GW19); price changes due tonight
+  and within three nights for the squad and the plan's targets, from FPL's own
+  `price_change_projections` with FPL Review's progress beside it; and the free-transfer
+  trajectory under the plan, flagging rolls that would be wasted at the cap and midweek
+  deadlines.
+
 ## Highlight your own team
 
 Enter your FPL team id in the **"My team id"** box in the toolbar and press **"Sync My Team"** to
