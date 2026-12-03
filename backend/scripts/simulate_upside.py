@@ -17,37 +17,14 @@ Columns: code, gw, mean, p10 (chance of 10+), p15, p95 (95th percentile score), 
 """
 import argparse
 import csv
-import re
 import sys
 from pathlib import Path
 
 import numpy as np
 
-GW_COL = re.compile(r"^(\d{1,2})_(Pts|xMins|xG|xA|xCS|xDC)$")
-GOAL_PTS = {"GK": 6, "DEF": 6, "MID": 5, "FWD": 4}
-CS_PTS = {"GK": 4, "DEF": 4, "MID": 1, "FWD": 0}
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-
-def simulate(pos: str, xmins: float, xg: float, xa: float, xcs: float, xdc: float,
-             draws: int, rng: np.random.Generator) -> np.ndarray:
-    """One array of `draws` possible scores for a player-gameweek."""
-    p_app = min(1.0, xmins / 70) if xmins > 0 else 0.0
-    if p_app == 0:
-        return np.zeros(draws)
-    p_60 = min(1.0, xmins / 88)
-    played = rng.random(draws) < p_app
-    full = played & (rng.random(draws) < p_60 / p_app)
-    # xG / xA already average over the appearance chance; condition them on playing.
-    goals = rng.poisson(xg / p_app, draws) * played
-    assists = rng.poisson(xa / p_app, draws) * played
-    cs = full & (rng.random(draws) < min(1.0, xcs / max(p_60, 1e-9)))
-    dc = played & (rng.random(draws) < min(1.0, xdc / p_app))
-    bonus = np.minimum(3, 2 * goals + assists + (cs if pos in ("GK", "DEF") else 0))
-    return (
-        played * 1 + full * 1
-        + goals * GOAL_PTS[pos] + assists * 3
-        + cs * CS_PTS[pos] + dc * 2 + bonus
-    ).astype(float)
+from app.projection_sim import GW_COL, simulate  # noqa: E402
 
 
 def main():
@@ -68,7 +45,7 @@ def main():
             per_gw: dict[int, dict[str, float]] = {}
             for col, val in row.items():
                 m = GW_COL.match(col or "")
-                if m and val not in (None, ""):
+                if m and m.group(2) != "opp" and val not in (None, ""):
                     per_gw.setdefault(int(m.group(1)), {})[m.group(2)] = float(val)
             for gw, s in sorted(per_gw.items()):
                 scores = simulate(row["pos"], s.get("xMins", 0), s.get("xG", 0), s.get("xA", 0),

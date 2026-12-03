@@ -976,3 +976,78 @@ draws, no teammate correlation, no cards or saves: a ranking of ceilings, not ex
   the model.
 - Pool: the squad plus the top 40 per position by horizon projection (`--pool`); solves in
   5-10 s on a laptop.
+
+## Round 17: edges beyond the projections (league, market, strategy)
+
+Three modules in `backend/app/` and one script, `scripts/weekly_edges.py`, that writes them up
+for the weekly plan. The style follows the user's conventions for new code: numpy docstrings,
+lowerCamelCase functions, snake_case variables, 88-character lines.
+
+### League game theory (`app/league_edge.py`)
+
+The mini-league is won on the gap to each rival, and a pick changes a gap in two ways: its mean
+adds to every gap, its variance adds to the gap's variance against rivals who don't hold it and
+subtracts from it against rivals who do. The season-end gap to rival r is modelled as normal:
+mean `gap_r + (my xP - their xP this week)`, variance `this week's gap variance + (weeks left -
+1) x sd_r^2`, where sd_r is the week-to-week sd of (my net points - theirs) from both histories,
+shrunk to a prior of 12 with four weeks' weight. Utility is expected finishing rank (sum of
+P(ahead of r)) or chance of first (product). Differentiating gives each rival a weight
+(dU/d mean) and a variance preference (dU/d var). The points-equivalent adjustment for starting
+player p is `sum_r dU/dvar_r x var_p x (1 - 2 m_rp)` over the summed dU/dmean (plus one notional
+level rival, so points keep a value when nobody is in reach); the captain's extra unit uses
+`(3 - 2 m_rp)`. `Player.league_start` / `league_captain` carry these into the optimiser
+(`--league-id`).
+
+Magnitudes: in GW14 with 25 weeks left and gaps of -43/-22/+51, the largest adjustment is
+about 0.13 pts (Tavernier, held by both leaders: a differential *against* you when chasing).
+That's by design: with 24 weeks of noise ahead the variance of one pick barely moves a
+season-end probability. The term grows as weeks run out and gaps tighten, which is when
+differentials and cover actually decide leagues.
+
+Also here: `reconstructFreeTransfers` (one added per week to the cap of 5, each free transfer
+used subtracts one, Wildcard/Free Hit weeks leave the count untouched; matches the GW12 plan's
+hand counts for all seven managers), `chipsRemaining` against FPL's two chip windows, and
+`simulateSeasonEnd`, a paired Monte Carlo over this week's scores (`projection_sim.drawScores`,
+players independent, each player's mean matched to FPL Review's Pts) plus normal noise for the
+remaining weeks. Rivals' squads are their latest public picks (the gameweek in play), so their
+coming transfers are unknown.
+
+### Market takes (`app/market.py`)
+
+Crowd: within position and a +/-£1.0m price band, the model's horizon-sum rank against the
+ownership rank; a "like" must project at least three quarters of the band's best, a "fade" must
+be owned by 8% or more. Bookmakers: anytime-goalscorer probabilities per player and clean-sheet
+probabilities per team, de-vigged (Yes/No normalised when both are quoted, a 10% margin assumed
+otherwise), against the model's `P(scores | plays) = 1 - exp(-xG / P(plays))` and the best
+`xCS / P(60 min)` on the team. Clean-sheet odds are rarely quoted, so they're also derived from
+1X2 and over/under 2.5 by fitting two Poisson rates (`poissonRatesFromMatchOdds`, grid search,
+no Dixon-Coles correction). Sources: The Odds API (`oddsFromApi`: h2h+totals for the round plus
+`player_goal_scorer_anytime` per event, US books only for props) or a hand-typed CSV. Every take
+carries the FPL feed's leads: status and news, xMins, penalty and set-piece order, net
+transfers, `scout_risks`. Thresholds (6 points for scorers, 8 for clean sheets) are loose on
+purpose: it's a list to investigate, not a signal to trade on.
+
+Checked on GW14 (no odds reachable from the build container): fades Konsa (24% owned, model
+10 pts over six weeks), Cherki (25%, 37 xMins), Tarkowski (suspended); likes J.Timber, Thiago
+(on penalties, suspension risk), Gibbs-White.
+
+### Strategy (`app/strategy.py`)
+
+`fixtureCalendar` counts fixtures per team per gameweek from `/api/fixtures/` (blanks = 0,
+doubles = 2, unscheduled fixtures counted apart). `chipAdvice` values each chip in hand this
+week (Bench Boost: bench xP, play from 14; Triple Captain: captain xP, play from 8, or about
+1.8x that in a double) and points it at the calendar (Free Hit at the biggest blank, Wildcard
+the week before the first double to set up the Bench Boost), with "expiring" when three or
+fewer deadlines remain in its window. `priceWatch` reads FPL's own `price_change_percent` and
+three-night `price_change_projections` (new in the 2026/27 API: `projected_percent` and a
+`likelihood` of -5..5 per night), alongside FPL Review's `price_progress`, for the squad and the
+plan's targets, with the action each implies. `rollingPlan` walks the plan's transfers through
+the free-transfer rules, flagging rolls wasted at the cap, hits, midweek deadlines (less news)
+and blanks or doubles just beyond the horizon.
+
+### A planner fix found on the way
+
+Comparing forced moves showed the optimiser paying a 4-point hit it didn't owe (one free
+transfer, one move, "hit -4"): `hits >= transfers - ft` was the only bound, and a voluntary hit
+kept a transfer banked whose carry value over the horizon exceeded 4. `hits` is now exactly
+`max(0, transfers - ft)` via a binary.
