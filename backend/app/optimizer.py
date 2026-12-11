@@ -47,6 +47,7 @@ SQUAD_SIZE = {"GK": 2, "DEF": 5, "MID": 5, "FWD": 3}
 LINEUP_MIN = {"GK": 1, "DEF": 3, "MID": 2, "FWD": 1}
 LINEUP_MAX = {"GK": 1, "DEF": 5, "MID": 5, "FWD": 3}
 MAX_PER_TEAM = 3
+SQUAD_SIZE_TOTAL = 15  # most transfers (and so hits) possible in a week
 AUTO = "auto"  # chip setting: let the solver choose the week
 
 
@@ -293,6 +294,12 @@ def solve(players: list[Player], squad: Squad, settings: Settings) -> Plan:
         else:
             m += hits[w] >= n_transfers - ft[w]
             m += ft_after[w] == ft[w] - n_transfers + hits[w]
+            # Free transfers are used before any hit, so a week either pays no hit or ends
+            # with none left. Without this the carry value could buy a banked transfer with
+            # a hit, which FPL doesn't allow.
+            no_hit = pulp.LpVariable(f"no_hit_{w}", cat=B)
+            m += hits[w] <= SQUAD_SIZE_TOTAL * (1 - no_hit)
+            m += ft_after[w] <= settings.ft_cap * no_hit
         m += ft_next[w] <= ft_after[w] + 1
         m += pulp.lpSum(z[k][w] for k in slots) <= ft_next[w] - 1
         # Money.
