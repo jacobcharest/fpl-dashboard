@@ -72,6 +72,23 @@ to 5th; `0` to plainly maximise projections), `--max-transfers 9=0` tests rollin
 points (default 1.5, with FPL Review's expected price moves applied; `--no-price-moves` to
 ignore them). `--help` lists the rest.
 
+**Expert signals** are on by default (`--no-experts` turns them all off). Each one fails
+soft with a warning, so a site being down never costs you the plan:
+
+- **Solio blend.** Solio Analytics' public projections for next gameweek (about 60-100
+  players) are blended into FPL Review's, weighted by each model's season-to-date error on
+  [FPL Bench](https://www.fplbench.com/). `--no-solio` skips it, `--solio-weight 0.4` fixes
+  the weight.
+- **Robustness check.** If the plan makes a move this week, it is re-scored under FPL Review
+  alone and Solio alone against a forced roll. The verdict says whether the move wins under
+  both. If the plan rolls, it reports what each model alone would do.
+- **Availability.** FPL's injury flags are compared with the minutes FPL Review assumed. A
+  flag worse than FPL Review priced in scales next week's projection (`--no-availability`).
+- **Elite moves.** The top `--elite 300` managers on LiveFPL's all-time list are read from
+  the FPL API (picks cached in `data/elite/`). Their net buys and sales over the last
+  gameweek are reported, and any player they bought heavily (`--elite-buy`, 5%) or hold
+  widely (`--elite-own`, 30%) joins the candidate pool. `--elite 0` skips it.
+
 ### Edges beyond the projections
 
 Three more inputs sit on top of the planner (DESIGN.md, "Round 17"): the mini-league, the

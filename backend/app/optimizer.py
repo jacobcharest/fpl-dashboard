@@ -51,6 +51,7 @@ SQUAD_SIZE = {"GK": 2, "DEF": 5, "MID": 5, "FWD": 3}
 LINEUP_MIN = {"GK": 1, "DEF": 3, "MID": 2, "FWD": 1}
 LINEUP_MAX = {"GK": 1, "DEF": 5, "MID": 5, "FWD": 3}
 MAX_PER_TEAM = 3
+SQUAD_SIZE_TOTAL = 15  # most transfers (and so hits) possible in a week
 AUTO = "auto"  # chip setting: let the solver choose the week
 
 
@@ -63,6 +64,7 @@ class Player:
     price: int  # tenths of a million, as the FPL API stores it
     xp: dict[int, float] = field(default_factory=dict)  # gameweek -> projected points
     upside: dict[int, float] = field(default_factory=dict)  # gameweek -> points above a haul
+    xmins: dict[int, float] = field(default_factory=dict)  # gameweek -> expected minutes
     # Expected price change before next week, in tenths (so -1.0 = a certain £0.1m fall).
     expected_change: float = 0.0
     price_progress: float | None = None  # FPL Review's -1000..1000, for the timing note
@@ -112,6 +114,7 @@ class Settings:
     force_in: dict[int, list[int]] = field(default_factory=dict)  # gameweek -> codes held from then on
     force_out: dict[int, list[int]] = field(default_factory=dict)  # gameweek -> codes gone from then on
     banned: list[int] = field(default_factory=list)
+    include: list[int] = field(default_factory=list)  # codes added to the pool, not forced
     pool_per_position: int = 40
     time_limit: int = 120  # seconds
 
@@ -151,6 +154,7 @@ def build_pool(players: list[Player], squad: Squad, settings: Settings) -> list[
         )
         out.extend(ranked[: settings.pool_per_position])
     forced = {c for codes in settings.force_in.values() for c in codes}
+    forced |= {c for c in settings.include if c not in settings.banned}
     have = {p.code for p in out}
     out.extend(p for p in players if p.code in forced and p.code not in have)
     return out
@@ -304,6 +308,12 @@ def solve(players: list[Player], squad: Squad, settings: Settings) -> Plan:
             m += hits[w] <= n_transfers - ft[w] + settings.ft_cap * (1 - paying[w])
             m += hits[w] <= 15 * paying[w]
             m += ft_after[w] == ft[w] - n_transfers + hits[w]
+            # Free transfers are used before any hit, so a week either pays no hit or ends
+            # with none left. Without this the carry value could buy a banked transfer with
+            # a hit, which FPL doesn't allow.
+            no_hit = pulp.LpVariable(f"no_hit_{w}", cat=B)
+            m += hits[w] <= SQUAD_SIZE_TOTAL * (1 - no_hit)
+            m += ft_after[w] <= settings.ft_cap * no_hit
         m += ft_next[w] <= ft_after[w] + 1
         m += pulp.lpSum(z[k][w] for k in slots) <= ft_next[w] - 1
         # Money.
@@ -375,6 +385,38 @@ def solve(players: list[Player], squad: Squad, settings: Settings) -> Plan:
         )
     tv_points = settings.discount**last_i * settings.money_value / 10 * pulp.value(team_value_end)
     return Plan(weeks=weeks, objective=pulp.value(m.objective), team_value_points=tv_points, status=status)
+
+
+def plan_points(plan: Plan, settings: Settings, xp_of) -> float:
+    """Discounted projected points of a fixed plan under another set of projections.
+
+    The squad, XI, captain and chips stay as solved; only the points are re-read, so two
+    plans can be compared under a model neither was solved with.
+
+    Parameters
+    ----------
+    plan : Plan
+        A solved plan.
+    settings : Settings
+        The settings it was solved with (discount, bench weight).
+    xp_of : callable
+        ``xp_of(player, gameweek) -> float``.
+
+    Returns
+    -------
+    float
+        Points only: hits, carry value, upside and team value are left out.
+    """
+    total = 0.0
+    for i, wk in enumerate(plan.weeks):
+        w = wk.gameweek
+        pts = sum(xp_of(p, w) for p in wk.lineup) + xp_of(wk.captain, w)
+        if wk.chip == "3xc":
+            pts += xp_of(wk.captain, w)
+        bench_w = 1.0 if wk.chip == "bboost" else settings.bench_weight
+        pts += bench_w * sum(xp_of(p, w) for p in wk.bench)
+        total += settings.discount**i * pts
+    return total
 
 
 def _solver(time_limit: int):
