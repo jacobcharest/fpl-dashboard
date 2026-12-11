@@ -89,6 +89,48 @@ soft with a warning, so a site being down never costs you the plan:
   gameweek are reported, and any player they bought heavily (`--elite-buy`, 5%) or hold
   widely (`--elite-own`, 30%) joins the candidate pool. `--elite 0` skips it.
 
+### Edges beyond the projections
+
+Three more inputs sit on top of the planner (DESIGN.md, "Round 17"): the mini-league, the
+market and the calendar. `weekly_edges.py` writes them up as one Markdown report for the weekly
+plan, with a JSON twin:
+
+```bash
+# Plans to compare: the planner's own answer, plus any moves you want weighed against it
+backend/.venv/bin/python backend/scripts/plan_transfers.py --entry 1234567 --free-transfers 1 \
+    --json plan_roll.json
+backend/.venv/bin/python backend/scripts/plan_transfers.py --entry 1234567 --free-transfers 1 \
+    --force-in 14=201666 --force-out 14=112520 --json plan_barnes.json
+
+backend/.venv/bin/python backend/scripts/weekly_edges.py --entry 1234567 --league 830675 \
+    --csv data/fplreview-latest.csv --out fpl/edges-gw14 \
+    --plan roll=plan_roll.json --plan "Palmer→Barnes=plan_barnes.json"
+```
+
+- **League (game theory).** Every rival's gap, free transfers (reconstructed from their
+  transfer history), chips left, captain and week-to-week volatility against you. Each plan,
+  and the baseline XI with each of its top four captains, is simulated to the end of the
+  season for expected finishing position and chance of first. A table of differentials and
+  cover gives, per player, the points-equivalent of the variance he adds against the rivals who
+  matter: positive when chasing a rival who doesn't own him, or leading one who does.
+  `plan_transfers.py --league-id 830675` adds those numbers to the optimiser's objective
+  (`--league-objective win` aims at first place rather than expected rank, `--league-weight`
+  scales them).
+- **Market (player takes).** Where FPL Review's projections disagree with the crowd (ownership
+  and FPL's own `ep_next` at the same price) and, with odds, with the bookmakers: anytime
+  goalscorer per player and clean sheet per team, de-vigged, next to the model's
+  `1 - exp(-xG)` and `xCS`. Each disagreement lists the leads to check: minutes, fitness
+  news, penalties and set pieces, transfer traffic. `--odds api` reads The Odds API
+  (`ODDS_API_KEY` in the environment; about 12 credits a week from the free 500); `--odds csv
+  --odds-csv odds.csv` takes prices typed in from any odds site (`market,name,price[,price_no]`
+  with `anytime` or `clean_sheet`).
+- **Strategy.** Blanks and doubles from the fixture list, with hold/play advice for each chip
+  still in hand (and which chips the rivals must burn before GW19); price changes due tonight
+  and within three nights for the squad and the plan's targets, from FPL's own
+  `price_change_projections` with FPL Review's progress beside it; and the free-transfer
+  trajectory under the plan, flagging rolls that would be wasted at the cap and midweek
+  deadlines.
+
 ## Highlight your own team
 
 Enter your FPL team id in the **"My team id"** box in the toolbar and press **"Sync My Team"** to
@@ -220,6 +262,23 @@ A gameweek in play shows live points (before automatic subs and bonus). Projecte
 from whichever projections file was loaded when that gameweek's lineups were first fetched, and
 are kept from then on - so import your projections **before** the deadline, and gameweeks from
 before your first import stay blank. Importing a new file only replaces the gameweeks it covers.
+
+To size up the week once the deadline has passed and everyone's picks are public, run the
+comparison script against a projections file saved before the deadline:
+
+```bash
+backend/.venv/bin/python backend/scripts/compare_league.py --entry 1234567 --csv data/fplreview-latest.csv
+```
+
+It prints a table of every squad's projected points as picked (chip and captain included), its
+90th and 95th percentile ceiling, the chance it outscores yours this week and the chance it sits
+above you afterwards, your odds of each finishing rank, and for each rival the players that
+separate the two of you. The odds come from simulating the whole gameweek once, jointly, with
+`scripts/simulate_upside.py`: teammates share their side's goals and clean sheets, opponents
+pull against each other, and a player you both own cancels out exactly. Captaincy falls to the
+vice and the bench comes on for non-appearing starters as FPL does. `--league` picks a league
+other than your smallest, `--gw` a finished gameweek (useful with an older snapshot to see how a
+week was expected to go), `--independent` the old no-correlation model for comparison.
 
 ## Run
 

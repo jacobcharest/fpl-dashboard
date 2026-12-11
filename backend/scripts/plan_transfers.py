@@ -11,6 +11,7 @@
     ... --max-transfers 9=0                    # test rolling in GW9
     ... --force-in 9=12345 --force-out 9=678   # pin moves by player code
     ... --json plan.json                       # machine-readable output as well
+    ... --league-id 830675 --league-objective rank  # mini-league game theory in the objective
     ... --no-experts                           # FPL Review alone (no Solio, elite, flags)
 
 Expert signals (app/experts.py) are on by default and each fails soft: Solio's next-week
@@ -36,9 +37,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.db import DB_PATH, get_connection
 from app.my_team import fetch_bootstrap, fetch_entry, fetch_picks, latest_available_event, purchase_prices
 from app import experts
+from app.league_edge import OBJECTIVES, fetchLeagueState, leagueAdjustments
 from app.optimizer import (
     AUTO, Plan, Player, Settings, Squad, expected_change, plan_points, solve,
 )
+from app.projection_sim import loadComponents, scoreVariance
 
 PTS_COL = re.compile(r"^(\d{1,2})_Pts$")
 MINS_COL = re.compile(r"^(\d{1,2})_xMins$")
@@ -86,6 +89,47 @@ def load_upside(path: Path, players: list[Player]) -> None:
             p = by_code.get(int(float(row["code"])))
             if p is not None and row.get("up") not in (None, ""):
                 p.upside[int(row["gw"])] = float(row["up"])
+
+
+def loadLeagueAdjustments(players: list[Player], csv_path: Path, entry_id: int, league_id: int,
+                          gameweeks: list[int], objective: str) -> str:
+    """Fill each player's league adjustments for every gameweek of the horizon.
+
+    The rivals' squads are their latest public picks, held fixed over the horizon; the
+    baseline XI for the rivals' weights is the user's own latest picks.
+
+    Parameters
+    ----------
+    players : list[Player]
+        Planner players; `league_start` and `league_captain` are filled in place.
+    csv_path : pathlib.Path
+        FPL Review export, for the score variances.
+    entry_id, league_id : int
+    gameweeks : list[int]
+        The horizon.
+    objective : str
+        'rank' or 'win'.
+
+    Returns
+    -------
+    str
+        A one-line description for the plan header.
+    """
+    state = fetchLeagueState(entry_id, league_id)
+    components = loadComponents(csv_path)
+    codes = [p.code for p in players if p.code in components]
+    by_code = {p.code: p for p in players}
+    for gw in gameweeks:
+        xp = {c: components[c].pts(gw) for c in codes}
+        var = scoreVariance(components, codes, gw)
+        adjustments = leagueAdjustments(state, xp, var, state.me.multipliers, codes, objective)
+        for code, adj in adjustments.items():
+            by_code[code].league_start[gw] = adj.start
+            by_code[code].league_captain[gw] = adj.captain
+    biggest = max(adjustments.values(), key=lambda a: abs(a.start)) if adjustments else None
+    scale = f", largest {biggest.start:+.2f}" if biggest else ""
+    return (f"League {state.name}: rank {state.rankNow()} of {len(state.rivals) + 1}, "
+            f"{state.weeks_left} weeks left, objective {objective}{scale}")
 
 
 def squad_from_api(
@@ -400,7 +444,10 @@ def print_plan(plan: Plan, settings: Settings) -> None:
         if n == 0 and (wk.transfers_in or wk.transfers_out):
             print(timing_note(wk))
         xi = ", ".join(f"{p.name}{' (C)' if p is wk.captain else ''}" for p in wk.lineup)
-        print(f"   XI: {xi}")
+        league = sum(p.league_start.get(wk.gameweek, 0.0) for p in wk.lineup)
+        league += wk.captain.league_captain.get(wk.gameweek, 0.0)
+        tag = f" (league {league:+.2f})" if league else ""
+        print(f"   XI{tag}: {xi}")
         print(f"   Bench: {', '.join(p.name for p in wk.bench)}\n")
 
 
@@ -442,6 +489,11 @@ def main():
     ap.add_argument("--upside", type=Path, help="upside CSV from scripts/simulate_upside.py")
     ap.add_argument("--lambda", dest="upside_weight", type=float, default=0.0,
                     help="weight of the upside term (default 0)")
+    ap.add_argument("--league-id", type=int, help="mini-league id: add game-theory adjustments")
+    ap.add_argument("--league-objective", choices=OBJECTIVES, default="rank",
+                    help="what the league adjustments aim at (default rank)")
+    ap.add_argument("--league-weight", type=float, default=1.0,
+                    help="weight of the league adjustments (default 1)")
     ap.add_argument("--money-value", type=float, default=1.5,
                     help="points per £1m of team value at the end of the horizon (default 1.5)")
     ap.add_argument("--no-price-moves", action="store_true",
@@ -502,6 +554,12 @@ def main():
     else:
         squad = squad_from_json(args.squad, args.free_transfers, bank)
 
+    if args.league_id:
+        if not args.entry:
+            raise SystemExit("--league-id needs --entry")
+        print(loadLeagueAdjustments(players, args.csv, args.entry, args.league_id, gameweeks,
+                                    args.league_objective))
+
     ft_values = tuple(float(v) for v in args.ft_value.split(",") if v)
     if ft_values == (0.0,):
         ft_values = ()
@@ -515,6 +573,7 @@ def main():
         ft_cap=args.ft_cap,
         ft_values=ft_values,
         upside_weight=args.upside_weight,
+        league_weight=args.league_weight,
         money_value=args.money_value,
         price_moves=not args.no_price_moves,
         bench_boost=chip_arg(args.bench_boost),

@@ -23,6 +23,10 @@ Decisions it understands, and the rules behind them:
 - **Upside.** An optional per-player-week "points above a haul" term, weighted by
   `upside_weight`, so the plan can favour ceilings as well as averages (see
   scripts/simulate_upside.py).
+- **League.** An optional per-player-week adjustment for how a start (and the captaincy)
+  changes the variance of the gap to each mini-league rival, in points, weighted by
+  `league_weight` (see app/league_edge.py). Differentials score when chasing, template cover
+  when leading.
 - **Budget and prices.** Selling an existing player raises FPL's selling price (half of any
   rise, see prices.selling_price). Each player carries an expected price change (from FPL
   Review's price progress, see `expected_change`), applied once, after this week's transfers:
@@ -64,6 +68,10 @@ class Player:
     # Expected price change before next week, in tenths (so -1.0 = a certain £0.1m fall).
     expected_change: float = 0.0
     price_progress: float | None = None  # FPL Review's -1000..1000, for the timing note
+    # League adjustments (app/league_edge.py): points-equivalent of the variance a start or
+    # the captain's extra unit adds against the rivals who matter, per gameweek.
+    league_start: dict[int, float] = field(default_factory=dict)
+    league_captain: dict[int, float] = field(default_factory=dict)
 
 
 def expected_change(price_progress: float | None) -> float:
@@ -96,6 +104,7 @@ class Settings:
     # Marginal value of holding a 2nd, 3rd, 4th, 5th free transfer into next week.
     ft_values: tuple[float, ...] = (2.0, 1.25, 0.75, 0.25)
     upside_weight: float = 0.0
+    league_weight: float = 1.0  # weight of Player.league_start / league_captain
     money_value: float = 1.5  # points per £1m of team value at the end of the horizon
     price_moves: bool = True  # apply each player's expected_change from week 2 on
     bench_boost: int | str | None = None  # gameweek, AUTO, or None (not in window)
@@ -210,6 +219,7 @@ def solve(players: list[Player], squad: Squad, settings: Settings) -> Plan:
     buy = _vars2("buy", codes, gws, cat=B)
     sell = _vars2("sell", codes, gws, cat=B)
     hits = _vars("hits", gws, lowBound=0, cat=pulp.LpInteger)
+    paying = _vars("paying", gws, cat=pulp.LpBinary)  # 1 when transfers exceed the free ones
     # Free transfers available at the start of each week, and after the week's transfers.
     ft = _vars("ft", gws, lowBound=1, upBound=settings.ft_cap, cat=pulp.LpInteger)
     ft_after = _vars("ft_after", gws, lowBound=0, cat=pulp.LpInteger)
@@ -292,7 +302,11 @@ def solve(players: list[Player], squad: Squad, settings: Settings) -> Plan:
             m += hits[w] == 0
             m += ft_after[w] == ft[w]
         else:
+            # hits == max(0, transfers - ft): without the upper bounds the solver could pay a
+            # hit it doesn't owe to keep a free transfer banked for its carry value.
             m += hits[w] >= n_transfers - ft[w]
+            m += hits[w] <= n_transfers - ft[w] + settings.ft_cap * (1 - paying[w])
+            m += hits[w] <= 15 * paying[w]
             m += ft_after[w] == ft[w] - n_transfers + hits[w]
             # Free transfers are used before any hit, so a week either pays no hit or ends
             # with none left. Without this the carry value could buy a banked transfer with
@@ -312,9 +326,11 @@ def solve(players: list[Player], squad: Squad, settings: Settings) -> Plan:
             p = by_code[c]
             xp = p.xp.get(w, 0.0)
             up = settings.upside_weight * p.upside.get(w, 0.0)
+            lg_start = settings.league_weight * p.league_start.get(w, 0.0)
+            lg_cap = settings.league_weight * p.league_captain.get(w, 0.0)
             week_pts.append(
-                (xp + up) * st[c][w]
-                + (xp + up) * cap[c][w]
+                (xp + up + lg_start) * st[c][w]
+                + (xp + up + lg_cap) * cap[c][w]
                 + xp * tc_pts[c][w]
                 + settings.bench_weight * xp * (sq[c][w] - st[c][w])
                 + (1 - settings.bench_weight) * xp * bb_pts[c][w]
