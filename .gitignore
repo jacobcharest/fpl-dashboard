@@ -7,6 +7,7 @@ __pycache__/
 data/*.db
 data/*.db-journal
 data/*.csv
+data/elite/
 
 # Node / frontend
 frontend/node_modules/

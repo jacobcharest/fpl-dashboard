@@ -976,3 +976,47 @@ draws, no teammate correlation, no cards or saves: a ranking of ceilings, not ex
   the model.
 - Pool: the squad plus the top 40 per position by horizon projection (`--pool`); solves in
   5-10 s on a laptop.
+
+## Round 17: expert signals in the planner (`backend/app/experts.py`)
+
+Three outside sources, chosen from a review of which FPL analysts and models have
+evidence behind them (multi-season rank history, published accuracy). Commentary from
+content creators is not structured enough to model, so it stays out.
+
+### Solio blend and the robustness check
+
+FPL Bench grades providers every gameweek by RMSE on actual points. Through GW14 of
+2026/27, FPL Review's free tier scored 2.894 and Solio 2.907. The two are near equal, so
+inverse-MSE weights land at about 50/50 (clamped to 0.3-0.7). Solio is market-odds based,
+a different method from FPL Review, which is what makes the second opinion worth having.
+
+Solio publishes only next gameweek, and only its top players across a dozen tables.
+That set is chosen on Solio's own numbers, so it reads high against FPL Review: +0.11
+on the 63 players of the 11 Dec page, SD 0.34. The mean gap is removed before blending,
+so listed players are not lifted over unlisted ones.
+
+The blend's real use is the decision. A move now only stands if it beats a forced roll
+under FPL Review alone and under Solio alone, not just under their average. Everything
+in the objective besides points (hits, carry value, team value) is identical under
+either model, so each model's gap is the blend's gap plus the change in points of the two
+fixed plans (`optimizer.plan_points`). On 11 Dec with `--ft-value 0`, Palmer → Wirtz beat
+rolling by +1.00 under FPL Review and +0.76 under Solio, so it held. With the default
+carry value both models roll.
+
+### Availability
+
+FPL Review prices flags into xMins as of its last pull. Where FPL's
+`chance_of_playing_next_round` sits more than 15 points below `xMins / 85`, next week's
+projection (and upside) is scaled by the ratio. Premier Injuries (Ben Dinnery) was the
+preferred source but blocks automated reads, so FPL's own flags are used.
+
+### Elite moves
+
+LiveFPL's elite page ranks 1000 managers by an all-time score from 12 seasons of
+finishes and links each to their FPL entry. Picks only become public at the deadline, so
+the signal is last week's: ownership in the gameweek in play against the one before,
+skipping Free Hit squads and entries that no longer play (196 of the top 300 counted on
+11 Dec). It changes no projection. It widens the candidate pool and flags where the plan
+disagrees with the elite. Elite ownership is not used for captaincy, because the target
+is a mini-league and the League page already uses league ownership.
+
