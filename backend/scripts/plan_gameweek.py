@@ -41,7 +41,13 @@ def utcnow():
 
 def latest_snapshot(conn, season_id):
     """player_code -> (fplreview_progress, net transfers this gameweek) from the newest price
-    day, plus that day. The 23:30 UK reading is the one tonight's change is decided on."""
+    day, plus that day. The 23:30 UK reading is the one tonight's change is decided on.
+
+    The 02:30 UK capture sometimes lands without an FPL Review refresh (the scrape is rate
+    limited to one every three hours), which would leave the whole day's progress empty until
+    23:30 and the price watch saying nobody is close. So a player whose newest row has no
+    progress reading falls back to his most recent one from the last three days; the net
+    transfer count still comes from the newest row."""
     day = conn.execute(
         "SELECT MAX(price_day) FROM player_price_snapshots WHERE season_id = ?", (season_id,)
     ).fetchone()[0]
@@ -50,7 +56,20 @@ def latest_snapshot(conn, season_id):
         "FROM player_price_snapshots WHERE season_id = ? AND price_day = ?",
         (season_id, day),
     ).fetchall()
-    return day, {r[0]: (r[1], (r[2] or 0) - (r[3] or 0)) for r in rows}
+    snap = {r[0]: (r[1], (r[2] or 0) - (r[3] or 0)) for r in rows}
+    missing = [code for code, (prog, _) in snap.items() if prog is None]
+    if missing and day:
+        fallback = conn.execute(
+            "SELECT player_code, fplreview_progress FROM player_price_snapshots "
+            "WHERE season_id = ? AND price_day < ? AND price_day >= date(?, '-3 days') "
+            "AND fplreview_progress IS NOT NULL ORDER BY price_day",
+            (season_id, day, day),
+        ).fetchall()
+        latest = {code: prog for code, prog in fallback}  # later days overwrite earlier ones
+        for code in missing:
+            if code in latest:
+                snap[code] = (latest[code], snap[code][1])
+    return day, snap
 
 
 def fingerprint(bootstrap, entry_id, csv_path, snapshot):
@@ -172,6 +191,24 @@ def priceWatch(out, snapshot):
     return "\n".join(lines)
 
 
+def describeMoves(outs, ins, players):
+    """'Solanke -> Barry, Affengruber -> Hill': pair each sale with the purchase in the same
+    position, so the summary never mislabels a defender-for-forward swap. Falls back to a
+    plain OUT/IN listing when the positions don't line up."""
+    if not ins:
+        return "roll"
+    left = list(ins)
+    pairs = []
+    for o in outs:
+        match = next((i for i in left if players[i]["element_type"] == players[o]["element_type"]), None)
+        if match is None:
+            names = lambda ids: ", ".join(players[x]["web_name"] for x in ids)
+            return f"OUT {names(outs)}; IN {names(ins)}"
+        left.remove(match)
+        pairs.append(f"{players[o]['web_name']} -> {players[match]['web_name']}")
+    return ", ".join(pairs)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--if-fresh", action="store_true", help="only solve when the inputs changed since the last plan")
@@ -241,7 +278,7 @@ def main():
     r, s = out["result"], out["squad"]
     first = r["weeks"][0]
     players = {p["id"]: p for p in out["bootstrap"]["elements"]}
-    moves = ", ".join(f"{players[o]['web_name']} -> {players[i]['web_name']}" for o, i in zip(first["out"], first["in"])) or "roll"
+    moves = describeMoves(first["out"], first["in"], players)
     print(f"GW{first['gw']}: {moves}; captain {players[first['captain']]['web_name']}; "
           f"{s['free_transfers']} FT, bank {s['bank'] / 10:.1f}m; solver {r['status']} in {r['seconds']:.0f}s -> {dated}")
 
