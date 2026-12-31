@@ -10,5 +10,5 @@ WorkingDirectory=%h/fpl-dashboard
 # the FPL Review projections file, the day's prices, or a transfer made on the team
 # (all read from data/ and FPL's public API). When one has, it solves the next six
 # gameweeks and writes data/plans/latest.md (plus a dated copy under data/plans/gwNN/).
-ExecStart=%h/fpl-dashboard/backend/.venv/bin/python backend/scripts/plan_gameweek.py --if-fresh
+ExecStart=%h/fpl-dashboard/backend/.venv/bin/python backend/scripts/plan_gameweek.py --if-fresh --keep Haaland --ban Tzolis Madueke
 TimeoutStartSec=600
