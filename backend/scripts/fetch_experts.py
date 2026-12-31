@@ -59,10 +59,11 @@ SOURCES = [
         "https://www.fantasyfootballhub.co.uk/articles/fantasy-premier-league-ultimate-guide-fpl-tips",
         "https://www.fantasyfootballhub.co.uk/articles/fpl-best-players-gameweek-18-19-20-article-26-27",
     ]),
-    # Substacks Josh subscribes to. Public feeds carry free posts in full and paid posts as previews.
+    # Substacks the household account follows (confirmed via substack_reader.py). Public feeds carry
+    # free posts in full and paid posts as previews; substack_reader.py reads the rest signed in.
     dict(name="Elevenify (Substack)", tier=2, kind="rss", url="https://www.elevenify.com/feed", text=True),
     dict(name="The xG Football Club (Substack)", tier=3, kind="rss", url="https://thexgfootballclub.substack.com/feed", text=True),
-    dict(name="Kev Lawson NUFC (Substack)", tier=3, kind="rss", url="https://editkev.substack.com/feed", text=True),
+    dict(name="Expecting Goals (Substack)", tier=3, kind="rss", url="https://expectinggoals.substack.com/feed", text=True),
     dict(name="Cannon Stats (Substack)", tier=3, kind="rss", url="https://cannonstats.substack.com/feed", text=True),
     dict(name="LetsTalkFPL (YouTube)", tier=3, kind="youtube", channel="UCxeOc7eFxq37yW_Nc-69deA"),
     dict(name="FPL Harry (YouTube)", tier=3, kind="youtube", channel="UCcPWnCj5AKC19HaySZjb25g"),
