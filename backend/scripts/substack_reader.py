@@ -151,7 +151,24 @@ def subscriptions() -> list[dict]:
 
 
 def post_by_id(post_id: int) -> dict:
-    return _get(f"https://substack.com/api/v1/posts/by-id/{int(post_id)}", signed=True)
+    """The post read as the account: Substack nests it under "post", alongside "publication" and
+    "subscription" (whose membership_state says whether the account follows the publication).
+    Returned flattened: the post's fields plus "_publication" and "_subscription"."""
+    r = _get(f"https://substack.com/api/v1/posts/by-id/{int(post_id)}", signed=True)
+    post = dict(r.get("post") or {})
+    post["_publication"] = r.get("publication") or {}
+    post["_subscription"] = r.get("subscription") or {}
+    return post
+
+
+def membership(ref: str) -> str | None:
+    """The account's membership of a publication (free_signup, paid, ... or None), found by reading
+    its newest post signed in; works for custom-domain publications where the cookie itself does not."""
+    posts = archive(ref, 1)
+    if not posts:
+        return None
+    sub = post_by_id(posts[0]["id"])["_subscription"]
+    return sub.get("membership_state") if isinstance(sub, dict) else None
 
 
 def save_post(pub: str, post: dict, body_html: str) -> Path:
@@ -170,6 +187,7 @@ def main() -> int:
     sub.add_parser("subscriptions")
     a = sub.add_parser("archive"); a.add_argument("ref"); a.add_argument("--limit", type=int, default=20)
     p = sub.add_parser("post"); p.add_argument("post_id", type=int); p.add_argument("--save", action="store_true"); p.add_argument("--pub", default="post")
+    m = sub.add_parser("membership"); m.add_argument("ref")
     s = sub.add_parser("since"); s.add_argument("ref"); s.add_argument("date"); s.add_argument("--save", action="store_true"); s.add_argument("--limit", type=int, default=40)
     opts = ap.parse_args()
 
@@ -179,6 +197,8 @@ def main() -> int:
     elif opts.cmd == "archive":
         for post in archive(opts.ref, opts.limit):
             print(f"{(post.get('post_date') or '')[:10]} id={post.get('id')} {post.get('audience'):10s} {post.get('title')!s:70s} {post.get('canonical_url')}")
+    elif opts.cmd == "membership":
+        print(opts.ref, "->", membership(opts.ref))
     elif opts.cmd == "post":
         post = post_by_id(opts.post_id)
         body = post.get("body_html") or ""
