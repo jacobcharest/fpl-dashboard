@@ -233,7 +233,18 @@ tags each item with the gameweek it names, saves written articles as plain text 
 stored in the `expert_items` table so each is fetched once. It summarises nothing: the digest is
 the reading list, the article text is the advice.
 
-`fpl-experts.timer` runs it at 08:30 and 16:30 UK daily; install it like the other units
+The digest opens with the week's reading list for the coming deadline, grouped into buys/sells/holds,
+teams of the week and reveals, captaincy, team news, prices, and fixtures/chips, so those articles
+are one scan before a deadline.
+
+`backend/scripts/role_watch.py` runs after each pull: it screens every regular for a gap between FPL
+position and actual role (attacking defenders without the defensive-contribution bonus, defensive
+midfielders who live on it, midfielders with a striker's shot volume, forwards without one) from
+the season's per-90 figures and FPL Review's next-week inputs, snapshots the result in the
+`role_snapshots` table and writes `data/experts/roles.md` with what changed since the last snapshot:
+players entering or leaving a pattern, projected minutes moving 20+ with no FPL flag, and flag changes.
+
+`fpl-experts.timer` runs both at 08:30 and 16:30 UK daily; install it like the other units
 (`ln -s "$PWD"/systemd/fpl-experts.{service,timer} ~/.config/systemd/user/ && systemctl --user
 daemon-reload && systemctl --user enable --now fpl-experts.timer`). Run it by hand with
 `--days N` to look further back or `--no-text` to skip article bodies. Add a source by appending

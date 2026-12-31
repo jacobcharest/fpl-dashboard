@@ -81,6 +81,16 @@ SOURCES = [
 CAPTION_PAUSE = 8  # seconds between caption requests, so a run stays well inside YouTube's limits
 BACKFILL_PER_RUN = 6
 
+# The week's reading list, grouped. An item lands in the first category whose pattern matches its title.
+READING = [
+    ("Buys, sells and holds", re.compile(r"\b(buy|sell|hold|transfer(?!\s*(window|news))|target|replacement|bandwagon|watchlist|who to)\b", re.I)),
+    ("Teams of the week and reveals", re.compile(r"scout picks|scout squad|scout selection|team of the week|best (xi|team|fpl team)|team reveal|template|dream team|wildcard (team|draft)|free hit team|lineup|line-up|my fpl team|team selection", re.I)),
+    ("Captaincy", re.compile(r"captain|armband|triple", re.I)),
+    ("Team news and injuries", re.compile(r"team news|injur|press conference|predicted|suspend|ban\b|fitness", re.I)),
+    ("Prices", re.compile(r"price|riser|faller", re.I)),
+    ("Fixtures and chips", re.compile(r"fixture|blank|double gameweek|chip|wildcard|bench boost", re.I)),
+]
+
 GW_RE = re.compile(r"\b(?:game\s*week|gameweek|gw)\s*-?\s*(\d{1,2})\b", re.I)
 TAG_RE = re.compile(r"<[^>]+>")
 SPACE_RE = re.compile(r"[ \t\r\f\v]+")
@@ -363,6 +373,29 @@ def main() -> int:
              f"Items from the last {opts.days} days; {new} new this run. Full article text under data/experts/articles/._", ""]
     if errors:
         lines += ["Fetch problems: " + "; ".join(errors[:6]), ""]
+    # Reading list for the coming deadline: items that name the next gameweek (or are undated/recent),
+    # grouped by what they are, so the week's buys, sells, holds and teams of the week are one scan.
+    recent = (now - timedelta(days=4)).isoformat()
+    week_rows = [r for r in rows if (r[4] == gw) or (r[4] is None and (r[3] is None or r[3] >= recent))]
+    grouped: dict[str, list] = {}
+    for r in week_rows:
+        title = r[2] or ""
+        for label, pat in READING:
+            if pat.search(title):
+                grouped.setdefault(label, []).append(r)
+                break
+    lines += [f"## This week's reading (GW{gw})", ""]
+    if not grouped:
+        lines.append("- Nothing tagged for this gameweek yet.")
+    for label, _ in READING:
+        items = grouped.get(label)
+        if not items:
+            continue
+        lines.append(f"**{label}**")
+        for source, tier, title, published, item_gw, summary, url, text_path in sorted(items, key=lambda r: (r[1], r[0])):
+            lines.append(f"- {source}: [{title}]({url.split('#')[0]})" + (f" (text: {text_path})" if text_path else ""))
+        lines.append("")
+    lines += ["Role watch: data/experts/roles.md (position-versus-role screen and what changed this week).", ""]
     cur = None
     for source, tier, title, published, item_gw, summary, url, text_path in rows:
         if source != cur:

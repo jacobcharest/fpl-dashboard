@@ -1,5 +1,5 @@
 [Unit]
-Description=FPL dashboard: collect the week's expert FPL content into data/experts/latest.md
+Description=FPL dashboard: expert digest and role watch (data/experts/latest.md, roles.md)
 Wants=network-online.target
 After=network-online.target
 
@@ -10,4 +10,7 @@ WorkingDirectory=%h/fpl-dashboard
 # keeps the last week's items tagged by gameweek, saves article text under
 # data/experts/articles/ and rewrites data/experts/latest.md. Read that file before a deadline.
 ExecStart=%h/fpl-dashboard/backend/.venv/bin/python backend/scripts/fetch_experts.py
+# Then the position-versus-role screen: which players score as one position while playing as
+# another, and what changed since the last run. Writes data/experts/roles.md.
+ExecStart=-%h/fpl-dashboard/backend/.venv/bin/python backend/scripts/role_watch.py
 TimeoutStartSec=900
