@@ -5,8 +5,9 @@ Pulls each source's feed (RSS/Atom, YouTube channel uploads, podcast feeds, or a
 page for sites without a feed), keeps items from the last few days, tags each with the
 gameweek it talks about, stores them in SQLite (deduped by URL) and writes
 data/experts/latest.md grouped by tier and source, newest first. For written sources it also
-saves a plain-text copy of each new article under data/experts/articles/ so the actual
-advice can be read without refetching.
+saves a plain-text copy of each new article, and the captions of each new YouTube video, under
+data/experts/articles/ so the actual advice can be read without refetching. Podcasts are listed
+with their show notes only (no transcript).
 
 It does not summarise or judge the advice; that is done by whoever reads the digest.
 
@@ -166,6 +167,24 @@ def article_text(url: str) -> tuple[str, str | None]:
     return (t, body, summary), date
 
 
+def youtube_transcript(url: str) -> str | None:
+    """Captions of a YouTube video as plain text (the channel's own or YouTube's auto-generated),
+    or None when the video has none. Needs youtube-transcript-api; no download involved."""
+    m = re.search(r"[?&]v=([A-Za-z0-9_-]{11})", url) or re.search(r"youtu\.be/([A-Za-z0-9_-]{11})", url)
+    if not m:
+        return None
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi
+        fetched = YouTubeTranscriptApi().fetch(m.group(1), languages=["en", "en-GB", "en-US"])
+    except Exception as e:  # noqa: BLE001  (no captions, disabled, or rate limited)
+        print(f"[experts] no transcript for {url}: {type(e).__name__}", file=sys.stderr)
+        return None
+    text = " ".join(seg.text.strip() for seg in fetched if seg.text.strip())
+    # Captions arrive as fragments; break into paragraphs roughly every 120 words for readability.
+    words = text.split()
+    return "\n\n".join(" ".join(words[i:i + 120]) for i in range(0, len(words), 120))
+
+
 def next_gameweek(now: datetime) -> tuple[int, datetime]:
     boot = json.loads(fetch(f"{API_BASE}/bootstrap-static/"))
     for e in boot["events"]:
@@ -235,7 +254,17 @@ def main() -> int:
             if exists:
                 continue
             text_path = None
-            if "_body" in it and not opts.no_text:
+            if src["kind"] == "youtube" and not opts.no_text:
+                body = youtube_transcript(it["url"])
+                if body:
+                    slug = re.sub(r"[^a-z0-9]+", "-", it["title"].lower()).strip("-")[:70]
+                    p = ARTICLE_DIR / f"{(it['published'] or now).strftime('%Y%m%d')}-{src['name'].split()[0].lower()}-{slug}.txt"
+                    p.write_text(f"{it['title']}\n{it['url']}\n{it['published']}\n\n{body}")
+                    text_path = str(p.relative_to(ROOT))
+                    if not it["summary"]:
+                        it["summary"] = body[:300]
+                    time.sleep(1)
+            elif "_body" in it and not opts.no_text:
                 slug = re.sub(r"[^a-z0-9]+", "-", it["_page"].lower()).strip("-")[-90:]
                 p = ARTICLE_DIR / f"{now:%Y%m%d}-{slug}.txt"
                 p.write_text(f"{it['title']}\n{it['_page']}\n{it['published']}\n\n{it['_body']}")
