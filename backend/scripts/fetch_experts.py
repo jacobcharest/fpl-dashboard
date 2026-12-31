@@ -72,6 +72,9 @@ SOURCES = [
     dict(name="FPL Pod (podcast)", tier=3, kind="rss", url="https://audioboom.com/channels/5001585.rss"),
 ]
 
+CAPTION_PAUSE = 8  # seconds between caption requests, so a run stays well inside YouTube's limits
+BACKFILL_PER_RUN = 6
+
 GW_RE = re.compile(r"\b(?:game\s*week|gameweek|gw)\s*-?\s*(\d{1,2})\b", re.I)
 TAG_RE = re.compile(r"<[^>]+>")
 SPACE_RE = re.compile(r"[ \t\r\f\v]+")
@@ -171,20 +174,32 @@ def article_text(url: str) -> tuple[str, str | None]:
     return (t, body, summary), date
 
 
+class CaptionsRateLimited(Exception):
+    """YouTube is declining caption requests from this address for now. Stop for this run and
+    pick the remaining videos up on a later scheduled run."""
+
+
 def youtube_transcript(url: str) -> str | None:
     """Captions of a YouTube video as plain text (the channel's own or YouTube's auto-generated),
-    or None when the video has none. Needs youtube-transcript-api; no download involved."""
+    or None when the video has none."""
     m = re.search(r"[?&]v=([A-Za-z0-9_-]{11})", url) or re.search(r"youtu\.be/([A-Za-z0-9_-]{11})", url)
     if not m:
         return None
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
-        fetched = YouTubeTranscriptApi().fetch(m.group(1), languages=["en", "en-GB", "en-US"])
-    except Exception as e:  # noqa: BLE001  (no captions, disabled, or rate limited)
+        from youtube_transcript_api._errors import IpBlocked, RequestBlocked
+        try:
+            fetched = YouTubeTranscriptApi().fetch(m.group(1), languages=["en", "en-GB", "en-US"])
+        except (IpBlocked, RequestBlocked) as e:
+            raise CaptionsRateLimited(url) from e
+    except CaptionsRateLimited:
+        raise
+    except Exception as e:  # noqa: BLE001  (no captions, disabled, private)
         print(f"[experts] no transcript for {url}: {type(e).__name__}", file=sys.stderr)
         return None
     text = " ".join(seg.text.strip() for seg in fetched if seg.text.strip())
-    # Captions arrive as fragments; break into paragraphs roughly every 120 words for readability.
+    if not text:
+        return None
     words = text.split()
     return "\n\n".join(" ".join(words[i:i + 120]) for i in range(0, len(words), 120))
 
@@ -225,7 +240,7 @@ def main() -> int:
         print(f"[experts] bootstrap unavailable ({e}); gameweek tags only from titles", file=sys.stderr)
         gw, deadline = 0, now
 
-    new, errors = 0, []
+    new, errors, rate_limited = 0, [], False
     for src in SOURCES:
         try:
             if src["kind"] == "youtube":
@@ -258,8 +273,13 @@ def main() -> int:
             if exists:
                 continue
             text_path = None
-            if src["kind"] == "youtube" and not opts.no_text:
-                body = youtube_transcript(it["url"])
+            if src["kind"] == "youtube" and not opts.no_text and not rate_limited:
+                try:
+                    body = youtube_transcript(it["url"])
+                except CaptionsRateLimited:
+                    rate_limited = True
+                    errors.append("YouTube declined further caption requests this run; the rest are picked up on later runs")
+                    body = None
                 if body:
                     slug = re.sub(r"[^a-z0-9]+", "-", it["title"].lower()).strip("-")[:70]
                     p = ARTICLE_DIR / f"{(it['published'] or now).strftime('%Y%m%d')}-{src['name'].split()[0].lower()}-{slug}.txt"
@@ -267,7 +287,7 @@ def main() -> int:
                     text_path = str(p.relative_to(ROOT))
                     if not it["summary"]:
                         it["summary"] = body[:300]
-                    time.sleep(1)
+                    time.sleep(CAPTION_PAUSE)
             elif "_body" in it and not opts.no_text:
                 slug = re.sub(r"[^a-z0-9]+", "-", it["_page"].lower()).strip("-")[-90:]
                 p = ARTICLE_DIR / f"{now:%Y%m%d}-{slug}.txt"
@@ -302,6 +322,30 @@ def main() -> int:
             )
             new += 1
         conn.commit()
+
+    # Videos from earlier runs still without a transcript (a rate limit, or captions published
+    # later): a few per run, paced, so the twice-daily timer fills them in over the day.
+    if not opts.no_text and not rate_limited:
+        pending = conn.execute(
+            "SELECT url, title, published, source FROM expert_items WHERE source LIKE '%(YouTube)' "
+            "AND text_path IS NULL AND (published IS NULL OR published >= ?) ORDER BY published DESC LIMIT ?",
+            (cutoff.isoformat(), BACKFILL_PER_RUN),
+        ).fetchall()
+        for url, title, published, source in pending:
+            try:
+                body = youtube_transcript(url)
+            except CaptionsRateLimited:
+                errors.append("YouTube declined further caption requests this run; backfill continues on a later run")
+                break
+            if not body:
+                continue
+            slug = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")[:70]
+            day = (published or now.isoformat())[:10].replace("-", "")
+            p = ARTICLE_DIR / f"{day}-{source.split()[0].lower()}-{slug}.txt"
+            p.write_text(f"{title}\n{url}\n{published}\n\n{body}")
+            conn.execute("UPDATE expert_items SET text_path = ? WHERE url = ?", (str(p.relative_to(ROOT)), url))
+            conn.commit()
+            time.sleep(CAPTION_PAUSE)
 
     rows = conn.execute(
         "SELECT source, tier, title, published, gameweek, summary, url, text_path FROM expert_items "
