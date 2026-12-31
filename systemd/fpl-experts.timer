@@ -1,0 +1,13 @@
+[Unit]
+Description=FPL dashboard: refresh the expert digest twice a day
+
+[Timer]
+# Morning UK catches the overnight articles and podcasts; late afternoon UK catches the
+# Friday team-news pieces before a Saturday deadline (midweek deadlines are evening UK).
+OnCalendar=*-*-* 08:30:00 Europe/London
+OnCalendar=*-*-* 16:30:00 Europe/London
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

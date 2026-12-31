@@ -1,0 +1,13 @@
+[Unit]
+Description=FPL dashboard: collect the week's expert FPL content into data/experts/latest.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/fpl-dashboard
+# Pulls each analyst source's feed (RSS, YouTube uploads, podcasts, or a page snapshot),
+# keeps the last week's items tagged by gameweek, saves article text under
+# data/experts/articles/ and rewrites data/experts/latest.md. Read that file before a deadline.
+ExecStart=%h/fpl-dashboard/backend/.venv/bin/python backend/scripts/fetch_experts.py
+TimeoutStartSec=900

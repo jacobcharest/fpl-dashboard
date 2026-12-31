@@ -220,6 +220,26 @@ and 2h before each deadline (and the price snapshot refreshes twice daily); forc
 `--entry` and `--projections` for any team, and `transfer_plan.py` is an older greedy
 week-by-week planner with a built-in fallback model for when no projections file exists.
 
+## Expert digest
+
+`backend/scripts/fetch_experts.py` collects the week's FPL analyst content into one file so the
+advice can be read next to the plan instead of hunted for on a dozen sites. It pulls each
+source's feed (Fantasy Football Scout and Rotowire RSS, The False 9, AllAboutFPL, the Fantasy
+Football Fix blog index, the Fantasy Football Hub's two standing guides as change-tracked page
+snapshots, the LetsTalkFPL, FPL Harry and Planet FPL YouTube uploads, and the Planet FPL, Who Got
+The Assist?, FPL BlackBox, Always Cheating and FPL Pod podcast feeds), keeps the last seven days,
+tags each item with the gameweek it names, saves written articles as plain text under
+`data/experts/articles/` and writes `data/experts/latest.md` grouped by tier and source. Items are
+stored in the `expert_items` table so each is fetched once. It summarises nothing: the digest is
+the reading list, the article text is the advice.
+
+`fpl-experts.timer` runs it at 08:30 and 16:30 UK daily; install it like the other units
+(`ln -s "$PWD"/systemd/fpl-experts.{service,timer} ~/.config/systemd/user/ && systemctl --user
+daemon-reload && systemctl --user enable --now fpl-experts.timer`). Run it by hand with
+`--days N` to look further back or `--no-text` to skip article bodies. Add a source by appending
+to `SOURCES` in the script: `kind` is `rss`, `youtube` (channel id), `html` (index page plus a
+link regex) or `page` (fixed URLs tracked by content hash).
+
 ## Run
 
 ```bash
