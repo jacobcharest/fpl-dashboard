@@ -62,6 +62,10 @@ SOURCES = [
     dict(name="LetsTalkFPL (YouTube)", tier=3, kind="youtube", channel="UCxeOc7eFxq37yW_Nc-69deA"),
     dict(name="FPL Harry (YouTube)", tier=3, kind="youtube", channel="UCcPWnCj5AKC19HaySZjb25g"),
     dict(name="Planet FPL (YouTube)", tier=3, kind="youtube", channel="UC8043oOKTB4uP8Nq15Kz6bg"),
+    # Video versions of the podcasts, so their captions stand in for transcripts.
+    dict(name="FPL BlackBox (YouTube)", tier=3, kind="youtube", channel="UCGJ8-xqhOLwyJNuPMsVoQWQ"),
+    dict(name="Who Got The Assist? (YouTube)", tier=3, kind="youtube", channel="UCkk58co4Qe1A1GFRPVziSGQ"),
+    dict(name="Fantasy Football Hub (YouTube)", tier=3, kind="youtube", channel="UCcqEr3DfrRwtoF2a1yW8qgQ"),
     dict(name="Planet FPL (podcast)", tier=3, kind="rss", url="https://feeds.megaphone.fm/COMG5751810297"),
     dict(name="Who Got The Assist? (podcast)", tier=3, kind="rss", url="https://feeds.megaphone.fm/COMG2325258523"),
     dict(name="FPL BlackBox (podcast)", tier=3, kind="rss", url="https://feeds.megaphone.fm/BLU4752868283"),
