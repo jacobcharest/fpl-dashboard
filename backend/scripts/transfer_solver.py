@@ -365,6 +365,9 @@ def applyAssumed(squad, players, swaps):
             sys.exit(f"--assume wants OUT>IN, got {swap!r}")
         out_name, in_name = (x.strip().lower() for x in swap.split(">", 1))
         out_id = next((i for i in squad["ids"] if players[i]["web_name"].lower() == out_name), None)
+        already_in = any(players[i]["web_name"].lower() == in_name for i in squad["ids"])
+        if out_id is None and already_in:
+            continue  # FPL has published this one since; nothing to assume
         if out_id is None:
             sys.exit(f"--assume {swap}: {out_name} is not in the squad")
         cands = [p for p in by_name.get(in_name, []) if p["id"] not in squad["ids"]]

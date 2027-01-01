@@ -255,6 +255,14 @@ def main():
             "--time-limit", str(args.time_limit), "--max-hits", str(args.max_hits)]
     if args.free_transfers is not None:
         argv += ["--free-transfers", str(args.free_transfers)]
+    # Transfers made this week that FPL has not published yet (its log shows a gameweek's moves only
+    # after the deadline): one OUT>IN per line in data/assumed_transfers.txt, plus any --assume given.
+    # Lines FPL has since published are skipped by the solver, so the file can be left until tidied.
+    assumed = list(args.assume or [])
+    assumed_file = DB_PATH.parent / "assumed_transfers.txt"
+    if assumed_file.exists():
+        assumed += [ln.strip() for ln in assumed_file.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+    args.assume = assumed or None
     for flag in ("keep", "ban", "sell", "assume"):
         names = getattr(args, flag)
         if names:
