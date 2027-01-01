@@ -261,7 +261,8 @@ def render(result, squad, bootstrap, fixtures, proj, gws, opts):
     basis = f"GW{squad['gw']} picks"
     if applied:
         moves = ", ".join(
-            f"{players[o]['web_name']} -> {players[i]['web_name']} (GW{g})" for g, o, i in applied
+            f"{players[o]['web_name']} -> {players[i]['web_name']} ({'GW' + str(g) if g else 'assumed, not yet published'})"
+            for g, o, i in applied
         )
         basis += f" plus transfers already made: {moves}"
     lines.append(
@@ -344,8 +345,39 @@ def buildParser():
     parser.add_argument("--keep", nargs="*", help="web names to hold all horizon")
     parser.add_argument("--ban", nargs="*", help="web names never to buy")
     parser.add_argument("--sell", nargs="*", help="web names out from GW1 of horizon")
+    parser.add_argument("--assume", nargs="*", metavar="OUT>IN",
+                        help='transfers made this week that FPL has not published yet, e.g. "Palmer>Wirtz"')
     parser.add_argument("--out", help="write the markdown report here as well")
     return parser
+
+
+def applyAssumed(squad, players, swaps):
+    """Apply transfers FPL has not published yet. The public transfer log only shows a gameweek's
+    moves after its deadline, so a transfer made midweek is invisible to loadSquad; ``--assume
+    "Palmer>Wirtz"`` puts it into the squad: the outgoing player leaves at his selling price, the
+    incoming one arrives at today's price (which becomes his selling price), and a free transfer
+    is spent."""
+    by_name = {}
+    for p in players.values():
+        by_name.setdefault(p["web_name"].lower(), []).append(p)
+    for swap in swaps:
+        if ">" not in swap:
+            sys.exit(f"--assume wants OUT>IN, got {swap!r}")
+        out_name, in_name = (x.strip().lower() for x in swap.split(">", 1))
+        out_id = next((i for i in squad["ids"] if players[i]["web_name"].lower() == out_name), None)
+        if out_id is None:
+            sys.exit(f"--assume {swap}: {out_name} is not in the squad")
+        cands = [p for p in by_name.get(in_name, []) if p["id"] not in squad["ids"]]
+        if not cands:
+            sys.exit(f"--assume {swap}: no player called {in_name}")
+        new = max(cands, key=lambda p: p["minutes"])  # two players can share a web name
+        squad["ids"] = [new["id"] if i == out_id else i for i in squad["ids"]]
+        squad["bank"] += squad["sell"].pop(out_id) - new["now_cost"]
+        squad["sell"][new["id"]] = new["now_cost"]
+        squad["free_transfers"] = max(squad["free_transfers"] - 1, 0)
+        squad.setdefault("applied", []).append((None, out_id, new["id"]))
+        if squad["bank"] < 0:
+            sys.exit(f"--assume {swap}: would leave the bank at {squad['bank'] / 10:.1f}m")
 
 
 def run(opts):
@@ -373,6 +405,7 @@ def run(opts):
         proj = buildProjections(bootstrap, fixtures, gws)
     players = {p["id"]: p for p in bootstrap["elements"]}
     squad = loadSquad(opts.entry, bootstrap, opts.free_transfers)
+    applyAssumed(squad, players, getattr(opts, "assume", None) or [])
 
     result = solve(squad, players, proj, gws, opts)
     report = render(result, squad, bootstrap, fixtures, proj, gws, opts)

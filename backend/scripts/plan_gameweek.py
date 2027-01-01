@@ -220,6 +220,8 @@ def main():
     ap.add_argument("--keep", nargs="*", help="web names to hold all horizon")
     ap.add_argument("--ban", nargs="*", help="web names never to buy")
     ap.add_argument("--sell", nargs="*", help="web names out from the first gameweek")
+    ap.add_argument("--assume", nargs="*", metavar="OUT>IN",
+                    help='transfers made this week that FPL has not published yet, e.g. "Palmer>Wirtz"')
     args = ap.parse_args()
 
     init_db()
@@ -253,7 +255,7 @@ def main():
             "--time-limit", str(args.time_limit), "--max-hits", str(args.max_hits)]
     if args.free_transfers is not None:
         argv += ["--free-transfers", str(args.free_transfers)]
-    for flag in ("keep", "ban", "sell"):
+    for flag in ("keep", "ban", "sell", "assume"):
         names = getattr(args, flag)
         if names:
             argv += [f"--{flag}", *names]
